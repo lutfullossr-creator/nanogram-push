@@ -235,6 +235,28 @@ async function sendPush(b) {
     return out(200, { ok: true });
   }
 
+  /* 5) Sinov: o'z qurilmalarimga push, FCM javobi bilan */
+  if (ev === 'test') {
+    const tokens = (await dbGet('tx_fcm/' + encodeURIComponent(uid), tok)) || {};
+    const list = Object.entries(tokens).filter(([k, t]) => t && t.t);
+    if (!list.length) return out(200, { ok: false, error: 'notoken', devices: 0 });
+    const res = [];
+    for (const [k, t] of list) {
+      const r = await fetch('https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok },
+        body: JSON.stringify({ message: { token: t.t,
+          data: { type: 'msg', chatKey: 'test_' + Date.now(), from: '', name: 'NanoGram', body: '🔔 Sinov bildirishnomasi', ts: String(Date.now()) },
+          android: { priority: 'HIGH', ttl: '120s' } } })
+      });
+      let msg = '';
+      if (!r.ok) { try { const j = await r.json(); msg = String((j.error && (j.error.status || j.error.message)) || '').slice(0, 120); } catch (e) {} }
+      res.push({ status: r.status, msg });
+    }
+    const sent = res.filter((x) => x.status === 200).length;
+    return out(200, { ok: sent > 0, devices: list.length, sent, res });
+  }
+
   return out(400, { ok: false, error: 'ev' });
 }
 
@@ -249,6 +271,6 @@ exports.handler = async (event) => {
     if (p.endsWith('/send-push')) return await sendPush(b);
     return out(404, { ok: false });
   } catch (e) {
-    return out(500, { ok: false, error: 'server' });
+    return out(500, { ok: false, error: 'server', detail: String(e && e.message || e).slice(0, 80) });
   }
 };
