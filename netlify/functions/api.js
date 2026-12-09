@@ -132,9 +132,44 @@ async function verifyOtp(b) {
 }
 
 /* ───────────── Push bildirishnoma ───────────── */
+/* ───────────── PUSH v2: xabar, guruh, bildirishnoma, qo'ng'iroq ───────────── */
+const NOTIF_TEXT = {
+  follow: 'sizni kuzata boshladi',
+  like: 'savolingizni yoqtirdi',
+  ans_like: 'javobingizni yoqtirdi',
+  answer: 'savolingizga javob berdi',
+  comment: 'izoh qoldirdi',
+  reply: 'izohingizga javob berdi',
+  mention: 'sizni eslatdi',
+  reaction: 'reaksiya bildirdi'
+};
+const MEDIA_TEXT = { image: '🖼️ Rasm', video: '🎬 Video', voice: '🎙️ Ovozli xabar',
+                     audio: '🎵 Musiqa', file: '📎 Fayl' };
+
+async function sendToUid(to, data, tok, high) {
+  const tokens = (await dbGet('tx_fcm/' + encodeURIComponent(to), tok)) || {};
+  const payload = {};
+  for (const k of Object.keys(data)) payload[k] = String(data[k] == null ? '' : data[k]);
+  await Promise.all(Object.entries(tokens).map(async ([k, t]) => {
+    if (!t || !t.t) return;
+    const r = await fetch('https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok },
+      body: JSON.stringify({ message: {
+        token: t.t,
+        data: payload,
+        android: { priority: 'HIGH', ttl: high ? '60s' : '86400s' }
+      } })
+    });
+    if (r.status === 404 || r.status === 400) await dbDel('tx_fcm/' + encodeURIComponent(to) + '/' + k, tok);
+  }));
+}
+
 async function sendPush(b) {
-  const { idToken, to, chatKey, msgId, kind, name } = b;
-  if (!idToken || !to || !chatKey || !msgId) return out(400, { ok: false, error: 'bad' });
+  const { idToken } = b;
+  const ev = b.ev || 'msg';
+  const name = String(b.name || 'NanoGram').slice(0, 40);
+  if (!idToken) return out(400, { ok: false, error: 'bad' });
 
   const v = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + API_KEY, {
     method: 'POST',
@@ -144,31 +179,63 @@ async function sendPush(b) {
   const vj = await v.json();
   const uid = vj.users && vj.users[0] && vj.users[0].localId;
   if (!uid) return out(401, { ok: false });
-  if (!chatKey.includes(uid) || !chatKey.includes(to)) return out(403, { ok: false });
-
   const tok = await accessToken();
-  const m = await dbGet('tx_msgs/' + encodeURIComponent(chatKey) + '/' + encodeURIComponent(msgId), tok);
-  if (!m || m.from !== uid) return out(403, { ok: false });
 
-  const tokens = (await dbGet('tx_fcm/' + encodeURIComponent(to), tok)) || {};
-  const body = ({ image: '🖼️ Rasm', video: '🎬 Video', voice: '🎙️ Ovozli xabar',
-                  audio: '🎵 Musiqa', file: '📎 Fayl' })[kind] || 'Yangi xabar';
+  /* 1) Shaxsiy xabar */
+  if (ev === 'msg') {
+    const { to, chatKey, msgId, kind } = b;
+    if (!to || !chatKey || !msgId) return out(400, { ok: false, error: 'bad' });
+    if (!chatKey.includes(uid) || !chatKey.includes(to)) return out(403, { ok: false });
+    const m = await dbGet('tx_msgs/' + encodeURIComponent(chatKey) + '/' + encodeURIComponent(msgId), tok);
+    if (!m || m.from !== uid) return out(403, { ok: false });
+    await sendToUid(to, { type: 'msg', chatKey, from: uid, name,
+      body: MEDIA_TEXT[kind] || 'Yangi xabar', msgId, ts: Date.now() }, tok);
+    return out(200, { ok: true });
+  }
 
-  await Promise.all(Object.entries(tokens).map(async ([k, t]) => {
-    const r = await fetch('https://fcm.googleapis.com/v1/projects/' + PROJECT + '/messages:send', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok },
-      body: JSON.stringify({ message: {
-        token: t.t,
-        data: { type: 'msg', chatKey, from: uid,
-                name: String(name || 'NanoGram').slice(0, 40),
-                body, msgId, ts: String(Date.now()) },
-        android: { priority: 'HIGH', ttl: '3600s' }
-      } })
-    });
-    if (r.status === 404 || r.status === 400) await dbDel('tx_fcm/' + encodeURIComponent(to) + '/' + k, tok);
-  }));
-  return out(200, { ok: true });
+  /* 2) Guruh xabari */
+  if (ev === 'group') {
+    const { gid, msgId, kind } = b;
+    if (!gid || !msgId) return out(400, { ok: false, error: 'bad' });
+    const m = await dbGet('tx_gmsgs/' + encodeURIComponent(gid) + '/' + encodeURIComponent(msgId), tok);
+    if (!m || m.from !== uid) return out(403, { ok: false });
+    const g = await dbGet('tx_groups/' + encodeURIComponent(gid), tok);
+    if (!g || !Array.isArray(g.members) || !g.members.includes(uid)) return out(403, { ok: false });
+    const gname = String(g.name || 'Guruh').slice(0, 40);
+    const text = MEDIA_TEXT[kind] || 'Yangi xabar';
+    await Promise.all(g.members.filter((u) => u && u !== uid).slice(0, 200).map((u) =>
+      sendToUid(u, { type: 'gmsg', chatKey: 'g_' + gid, gid, from: '', name: gname,
+        body: name + ': ' + text, msgId, ts: Date.now() }, tok)));
+    return out(200, { ok: true });
+  }
+
+  /* 3) Bildirishnoma: obuna, layk, javob, izoh... */
+  if (ev === 'notif') {
+    const { to, nid } = b;
+    if (!to || !nid || to === uid) return out(400, { ok: false, error: 'bad' });
+    const raw = await dbGet('tx_notifs/' + encodeURIComponent(to), tok);
+    const list = Array.isArray(raw) ? raw : Object.values(raw || {});
+    const n = list.find((x) => x && x.id === nid && x.fromId === uid);
+    if (!n) return out(403, { ok: false });
+    const text = NOTIF_TEXT[n.type] || 'yangi bildirishnoma';
+    await sendToUid(to, { type: 'notif', chatKey: 'n_' + n.type + '_' + uid, from: '',
+      name: 'NanoGram', body: name + ' ' + text, nid, ts: Date.now() }, tok);
+    return out(200, { ok: true });
+  }
+
+  /* 4) Kiruvchi qo'ng'iroq */
+  if (ev === 'call') {
+    const { to, callId } = b;
+    if (!to || !callId || to === uid) return out(400, { ok: false, error: 'bad' });
+    const c = await dbGet('calls/' + encodeURIComponent(to) + '/' + encodeURIComponent(callId), tok);
+    if (!c || c.from !== uid || c.cState !== 'ringing') return out(403, { ok: false });
+    await sendToUid(to, { type: 'call', chatKey: 'call_' + callId, from: uid, name,
+      body: c.type === 'video' ? '📹 Video qo\'ng\'iroq' : '📞 Qo\'ng\'iroq qilyapti',
+      callId, ts: Date.now() }, tok, true);
+    return out(200, { ok: true });
+  }
+
+  return out(400, { ok: false, error: 'ev' });
 }
 
 exports.handler = async (event) => {
