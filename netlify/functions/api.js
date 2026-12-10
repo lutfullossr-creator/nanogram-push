@@ -54,6 +54,35 @@ async function dbDel(path, tok) {
   await fetch(DB + '/' + path + '.json?access_token=' + tok, { method: 'DELETE' });
 }
 
+/* ───────────── Maxsus kirish tokeni (kod to'g'ri bo'lsa, parolsiz kirish uchun) ───────────── */
+function makeCustomToken(uid) {
+  const sa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64u(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64u(JSON.stringify({
+    iss: sa.client_email, sub: sa.client_email,
+    aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit',
+    iat: now, exp: now + 3000, uid
+  }));
+  const sig = crypto.createSign('RSA-SHA256').update(head + '.' + claim).sign(sa.private_key, 'base64url');
+  return head + '.' + claim + '.' + sig;
+}
+
+/* Shu email egasi: aniq bitta akkaunt bo'lsa uid qaytaradi. Admin akkauntlar parolsiz kirmaydi. */
+async function uidByEmail(email, tok) {
+  try {
+    const r = await fetch(DB + '/tx_users.json?orderBy=%22email%22&equalTo=' +
+      encodeURIComponent(JSON.stringify(email)) + '&access_token=' + tok);
+    if (!r.ok) return null;
+    const j = (await r.json()) || {};
+    const ks = Object.keys(j);
+    if (ks.length !== 1) return null;
+    const u = j[ks[0]] || {};
+    if (u.isAdmin === true || u.superAdmin === true) return null;
+    return ks[0];
+  } catch (e) { return null; }
+}
+
 /* ───────────── OTP: kod yuborish ───────────── */
 async function sendOtp(b) {
   const email = String(b.email || '').trim().toLowerCase();
@@ -122,7 +151,12 @@ async function verifyOtp(b) {
   if (a.length === c.length && crypto.timingSafeEqual(a, c)) {
     rec.used = true;
     await dbPut(path, rec, tok);
-    return out(200, { ok: true });
+    let token = null;
+    try {
+      const uid = await uidByEmail(email, tok);
+      if (uid) token = makeCustomToken(uid);
+    } catch (e) { token = null; }
+    return out(200, token ? { ok: true, token } : { ok: true });
   }
   rec.tries = (rec.tries || 0) + 1;
   const left = Math.max(0, 5 - rec.tries);
@@ -262,6 +296,28 @@ async function sendPush(b) {
 
 exports.handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS };
+  if (event.httpMethod === 'GET' && String(event.path || '').endsWith('/ping')) {
+    // Sozlamalar tekshiruvi: faqat bor/yo'qligi, qiymatlari ko'rsatilmaydi
+    let sa = false;
+    try { const j = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || ''); sa = !!(j.client_email && j.private_key); } catch (e) {}
+    return out(200, { ok: true, v: 3, config: { firebase: sa, brevo: !!process.env.BREVO_API_KEY, sender: !!process.env.SENDER_EMAIL } });
+  }
+  if (event.httpMethod === 'GET' && String(event.path || '').endsWith('/mailcheck')) {
+    // Pochta xizmati tekshiruvi: xat yuborilmaydi, kalit va yuboruvchi holati ko'rsatiladi (qiymatlar yashirin)
+    const key = String(process.env.BREVO_API_KEY || '').replace(/[^\x21-\x7e]/g, '');
+    const sender = String(process.env.SENDER_EMAIL || '').replace(/[^\x21-\x7e]/g, '').toLowerCase();
+    const res = { ok: true, keySet: !!key, senderSet: !!sender };
+    try {
+      const a = await fetch('https://api.brevo.com/v3/account', { headers: { 'api-key': key, accept: 'application/json' } });
+      res.accountStatus = a.status;
+      if (a.ok) { const j = await a.json(); res.plan = (j.plan || []).map((p) => ({ type: p.type, credits: p.credits, creditsType: p.creditsType })); }
+      else { try { const j = await a.json(); res.accountError = String(j.message || j.code || '').slice(0, 80); } catch (e) {} }
+      const s = await fetch('https://api.brevo.com/v3/senders', { headers: { 'api-key': key, accept: 'application/json' } });
+      res.sendersStatus = s.status;
+      if (s.ok) { const j = await s.json(); const list = j.senders || []; const m = list.find((x) => String(x.email || '').toLowerCase() === sender); res.senderFound = !!m; res.senderActive = !!(m && m.active); res.sendersCount = list.length; }
+    } catch (e) { res.error = String(e && e.message || e).slice(0, 80); }
+    return out(200, res);
+  }
   if (event.httpMethod !== 'POST') return out(405, { ok: false });
   try {
     const b = JSON.parse(event.body || '{}');
