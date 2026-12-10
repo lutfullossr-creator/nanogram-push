@@ -225,7 +225,7 @@ async function sendPush(b) {
     if (!chatKey.includes(uid) || !chatKey.includes(to)) return out(403, { ok: false });
     const m = await dbGet('tx_msgs/' + encodeURIComponent(chatKey) + '/' + encodeURIComponent(msgId), tok);
     if (!m || m.from !== uid) return out(403, { ok: false });
-    await sendToUid(to, { type: 'msg', chatKey, from: uid, name,
+    await sendToUid(to, { type: 'msg', chatKey, frm: uid, name,
       body: MEDIA_TEXT[kind] || 'Yangi xabar', msgId, ts: Date.now() }, tok);
     return out(200, { ok: true });
   }
@@ -241,7 +241,7 @@ async function sendPush(b) {
     const gname = String(g.name || 'Guruh').slice(0, 40);
     const text = MEDIA_TEXT[kind] || 'Yangi xabar';
     await Promise.all(g.members.filter((u) => u && u !== uid).slice(0, 200).map((u) =>
-      sendToUid(u, { type: 'gmsg', chatKey: 'g_' + gid, gid, from: '', name: gname,
+      sendToUid(u, { type: 'gmsg', chatKey: 'g_' + gid, gid, frm: '', name: gname,
         body: name + ': ' + text, msgId, ts: Date.now() }, tok)));
     return out(200, { ok: true });
   }
@@ -255,7 +255,7 @@ async function sendPush(b) {
     const n = list.find((x) => x && x.id === nid && x.fromId === uid);
     if (!n) return out(403, { ok: false });
     const text = NOTIF_TEXT[n.type] || 'yangi bildirishnoma';
-    await sendToUid(to, { type: 'notif', chatKey: 'n_' + n.type + '_' + uid, from: '',
+    await sendToUid(to, { type: 'notif', chatKey: 'n_' + n.type + '_' + uid, frm: '',
       name: 'NanoGram', body: name + ' ' + text, nid, ts: Date.now() }, tok);
     return out(200, { ok: true });
   }
@@ -266,7 +266,7 @@ async function sendPush(b) {
     if (!to || !callId || to === uid) return out(400, { ok: false, error: 'bad' });
     const c = await dbGet('calls/' + encodeURIComponent(to) + '/' + encodeURIComponent(callId), tok);
     if (!c || c.from !== uid || c.cState !== 'ringing') return out(403, { ok: false });
-    await sendToUid(to, { type: 'call', chatKey: 'call_' + callId, from: uid, name,
+    await sendToUid(to, { type: 'call', chatKey: 'call_' + callId, frm: uid, name,
       body: c.type === 'video' ? '📹 Video qo\'ng\'iroq' : '📞 Qo\'ng\'iroq qilyapti',
       callId, ts: Date.now() }, tok, true);
     return out(200, { ok: true });
@@ -283,7 +283,7 @@ async function sendPush(b) {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + tok },
         body: JSON.stringify({ message: { token: t.t,
-          data: { type: 'msg', chatKey: 'test_' + Date.now(), from: '', name: 'NanoGram', body: '🔔 Sinov bildirishnomasi', ts: String(Date.now()) },
+          data: { type: 'msg', chatKey: 'test_' + Date.now(), frm: '', name: 'NanoGram', body: '🔔 Sinov bildirishnomasi', ts: String(Date.now()) },
           android: { priority: 'HIGH', ttl: '120s' } } })
       });
       let msg = '';
