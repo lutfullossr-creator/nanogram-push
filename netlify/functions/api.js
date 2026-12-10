@@ -122,7 +122,10 @@ async function sendOtp(b) {
       htmlContent: html
     })
   });
-  if (!r.ok) return out(502, { ok: false, error: 'send' });
+  if (!r.ok) {
+    let d = ''; try { const j = await r.json(); d = String(j.code || '') + ': ' + String(j.message || ''); } catch (e) {}
+    return out(502, { ok: false, error: 'send', status: r.status, detail: d.slice(0, 160) });
+  }
 
   await dbPut(path, {
     h: sha(code + ':' + email), exp: now + 30 * 60000, used: false, tries: 0,
@@ -301,6 +304,18 @@ exports.handler = async (event) => {
     let sa = false;
     try { const j = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT || ''); sa = !!(j.client_email && j.private_key); } catch (e) {}
     return out(200, { ok: true, v: 3, config: { firebase: sa, brevo: !!process.env.BREVO_API_KEY, sender: !!process.env.SENDER_EMAIL } });
+  }
+  if (event.httpMethod === 'GET' && String(event.path || '').endsWith('/mailtest')) {
+    // Sinov xati: faqat o'zining SENDER_EMAIL manziliga yuboriladi
+    const key = String(process.env.BREVO_API_KEY || '').replace(/[^\x21-\x7e]/g, '');
+    const sender = String(process.env.SENDER_EMAIL || '').replace(/[^\x21-\x7e]/g, '');
+    try {
+      const r = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST',
+        headers: { 'content-type': 'application/json', 'api-key': key, accept: 'application/json' },
+        body: JSON.stringify({ sender: { name: 'NanoGram', email: sender }, to: [{ email: sender }], subject: 'NanoGram sinov', htmlContent: '<p>Sinov xati</p>' }) });
+      let j = {}; try { j = await r.json(); } catch (e) {}
+      return out(200, { ok: r.ok, status: r.status, code: j.code, message: String(j.message || '').slice(0, 160) });
+    } catch (e) { return out(200, { ok: false, error: String(e && e.message || e).slice(0, 80) }); }
   }
   if (event.httpMethod === 'GET' && String(event.path || '').endsWith('/mailcheck')) {
     // Pochta xizmati tekshiruvi: xat yuborilmaydi, kalit va yuboruvchi holati ko'rsatiladi (qiymatlar yashirin)
