@@ -260,6 +260,31 @@ async function sendPush(b) {
     return out(200, { ok: true });
   }
 
+  /* 6) Yangi savol: kuzatuvchilarga */
+  if (ev === 'question') {
+    const { qid } = b;
+    if (!qid) return out(400, { ok: false, error: 'bad' });
+    const q = await dbGet('tx_questions/' + encodeURIComponent(qid), tok);
+    if (!q || q.userId !== uid || Date.now() - (q.time || 0) > 10 * 60 * 1000) return out(403, { ok: false });
+    const fl = (await dbGet('tx_users/' + encodeURIComponent(uid) + '/followers', tok)) || {};
+    const ids = (Array.isArray(fl) ? fl.map((x, i) => (x ? (typeof x === 'string' ? x : String(i)) : null)) : Object.keys(fl).filter((k) => fl[k])).filter((u) => u && u !== uid).slice(0, 200);
+    const txt = String(q.text || '').replace(/\s+/g, ' ').slice(0, 90);
+    await Promise.all(ids.map((u) => sendToUid(u, { type: 'notif', chatKey: 'q_' + qid, frm: '', name: 'NanoGram',
+      body: name + ' yangi savol berdi: ' + txt, qid, ts: Date.now() }, tok)));
+    return out(200, { ok: true, n: ids.length });
+  }
+
+  /* 7) O'yin taklifi */
+  if (ev === 'ginv') {
+    const { to, rid } = b;
+    if (!to || !rid || to === uid) return out(400, { ok: false, error: 'bad' });
+    const v = await dbGet('tx_ginv/' + encodeURIComponent(to) + '/' + encodeURIComponent(rid), tok);
+    if (!v || v.from !== uid || Date.now() - (v.ts || 0) > 3 * 60 * 1000) return out(403, { ok: false });
+    await sendToUid(to, { type: 'notif', chatKey: 'ginv_' + rid, frm: uid, name: 'NanoGram',
+      body: name + ' sizni o\u2018ynashga taklif qildi: ' + String(v.gt || v.g || 'O\u2018yin').slice(0, 40), rid, ts: Date.now() }, tok, true);
+    return out(200, { ok: true });
+  }
+
   /* 4) Kiruvchi qo'ng'iroq */
   if (ev === 'call') {
     const { to, callId } = b;
