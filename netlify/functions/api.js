@@ -183,6 +183,14 @@ const NOTIF_TEXT = {
 const MEDIA_TEXT = { image: '🖼️ Rasm', video: '🎬 Video', voice: '🎙️ Ovozli xabar',
                      audio: '🎵 Musiqa', file: '📎 Fayl' };
 
+function cleanPhoto(p) {
+  p = String(p || '');
+  return /^https:\/\//.test(p) && p.length <= 600 ? p : '';
+}
+function cleanPrev(t) {
+  return String(t || '').replace(/\s+/g, ' ').trim().slice(0, 140);
+}
+
 async function sendToUid(to, data, tok, high) {
   const tokens = (await dbGet('tx_fcm/' + encodeURIComponent(to), tok)) || {};
   const payload = {};
@@ -225,8 +233,11 @@ async function sendPush(b) {
     if (!chatKey.includes(uid) || !chatKey.includes(to)) return out(403, { ok: false });
     const m = await dbGet('tx_msgs/' + encodeURIComponent(chatKey) + '/' + encodeURIComponent(msgId), tok);
     if (!m || m.from !== uid) return out(403, { ok: false });
+    const pv = cleanPrev(b.preview);
+    const mt = MEDIA_TEXT[kind];
     await sendToUid(to, { type: 'msg', chatKey, frm: uid, name,
-      body: MEDIA_TEXT[kind] || 'Yangi xabar', msgId, ts: Date.now() }, tok);
+      body: mt ? (pv ? mt + ' ' + pv : mt) : (pv || 'Yangi xabar'),
+      photo: cleanPhoto(b.photo), msgId, ts: Date.now() }, tok);
     return out(200, { ok: true });
   }
 
@@ -239,10 +250,12 @@ async function sendPush(b) {
     const g = await dbGet('tx_groups/' + encodeURIComponent(gid), tok);
     if (!g || !Array.isArray(g.members) || !g.members.includes(uid)) return out(403, { ok: false });
     const gname = String(g.name || 'Guruh').slice(0, 40);
-    const text = MEDIA_TEXT[kind] || 'Yangi xabar';
+    const pv = cleanPrev(b.preview);
+    const mt = MEDIA_TEXT[kind];
+    const text = mt ? (pv ? mt + ' ' + pv : mt) : (pv || 'Yangi xabar');
     await Promise.all(g.members.filter((u) => u && u !== uid).slice(0, 200).map((u) =>
       sendToUid(u, { type: 'gmsg', chatKey: 'g_' + gid, gid, frm: '', name: gname,
-        body: name + ': ' + text, msgId, ts: Date.now() }, tok)));
+        body: name + ': ' + text, photo: cleanPhoto(b.photo), msgId, ts: Date.now() }, tok)));
     return out(200, { ok: true });
   }
 
@@ -256,7 +269,7 @@ async function sendPush(b) {
     if (!n) return out(403, { ok: false });
     const text = NOTIF_TEXT[n.type] || 'yangi bildirishnoma';
     await sendToUid(to, { type: 'notif', chatKey: 'n_' + n.type + '_' + uid, frm: '',
-      name: 'NanoGram', body: name + ' ' + text, nid, ts: Date.now() }, tok);
+      name: 'NanoGram', body: name + ' ' + text, photo: cleanPhoto(b.photo), nid, ts: Date.now() }, tok);
     return out(200, { ok: true });
   }
 
@@ -270,7 +283,7 @@ async function sendPush(b) {
     const ids = (Array.isArray(fl) ? fl.map((x, i) => (x ? (typeof x === 'string' ? x : String(i)) : null)) : Object.keys(fl).filter((k) => fl[k])).filter((u) => u && u !== uid).slice(0, 200);
     const txt = String(q.text || '').replace(/\s+/g, ' ').slice(0, 90);
     await Promise.all(ids.map((u) => sendToUid(u, { type: 'notif', chatKey: 'q_' + qid, frm: '', name: 'NanoGram',
-      body: name + ' yangi savol berdi: ' + txt, qid, ts: Date.now() }, tok)));
+      body: name + ' yangi savol berdi: ' + txt, photo: cleanPhoto(b.photo), qid, ts: Date.now() }, tok)));
     return out(200, { ok: true, n: ids.length });
   }
 
@@ -281,7 +294,7 @@ async function sendPush(b) {
     const v = await dbGet('tx_ginv/' + encodeURIComponent(to) + '/' + encodeURIComponent(rid), tok);
     if (!v || v.from !== uid || Date.now() - (v.ts || 0) > 3 * 60 * 1000) return out(403, { ok: false });
     await sendToUid(to, { type: 'notif', chatKey: 'ginv_' + rid, frm: uid, name: 'NanoGram',
-      body: name + ' sizni o\u2018ynashga taklif qildi: ' + String(v.gt || v.g || 'O\u2018yin').slice(0, 40), rid, ts: Date.now() }, tok, true);
+      body: name + ' sizni o\u2018ynashga taklif qildi: ' + String(v.gt || v.g || 'O\u2018yin').slice(0, 40), photo: cleanPhoto(b.photo), rid, ts: Date.now() }, tok, true);
     return out(200, { ok: true });
   }
 
@@ -293,7 +306,7 @@ async function sendPush(b) {
     if (!c || c.from !== uid || c.cState !== 'ringing') return out(403, { ok: false });
     await sendToUid(to, { type: 'call', chatKey: 'call_' + callId, frm: uid, name,
       body: c.type === 'video' ? '📹 Video qo\'ng\'iroq' : '📞 Qo\'ng\'iroq qilyapti',
-      callId, ts: Date.now() }, tok, true);
+      callId, photo: cleanPhoto(b.photo), ts: Date.now() }, tok, true);
     return out(200, { ok: true });
   }
 
