@@ -287,6 +287,29 @@ async function sendPush(b) {
     return out(200, { ok: true, n: ids.length });
   }
 
+  /* 8) Yangi batl: hamma qurilmalarga (ilova yopiq bo'lsa ham) */
+  if (ev === 'battle') {
+    const { bid } = b;
+    if (!bid || !/^b_\d{10,16}$/.test(String(bid))) return out(400, { ok: false, error: 'bad' });
+    const isAdm = await dbGet('tx_users/' + encodeURIComponent(uid) + '/isAdmin', tok);
+    if (isAdm !== true) return out(403, { ok: false });
+    const bt = await dbGet('tx_battles/' + encodeURIComponent(bid), tok);
+    if (!bt || bt.by !== uid || Date.now() - (bt.time || 0) > 10 * 60 * 1000) return out(403, { ok: false });
+    if (await dbGet('tx_bpush/' + encodeURIComponent(bid), tok)) return out(200, { ok: true, dup: true });
+    await dbPut('tx_bpush/' + encodeURIComponent(bid), Date.now(), tok);
+    const r = await fetch(DB + '/tx_fcm.json?shallow=true&access_token=' + tok);
+    const sh = r.ok ? ((await r.json()) || {}) : {};
+    const ids = Object.keys(sh).filter((u) => u && u !== uid).slice(0, 3000);
+    const txt = String(bt.title || '').replace(/\s+/g, ' ').slice(0, 90);
+    const data = { type: 'notif', chatKey: 'bt_' + bid, frm: '', name: 'NanoGram \u2694\uFE0F Batl',
+      body: 'Yangi batl: ' + txt + ' \u2014 ovoz bering!', photo: '', bid, ts: Date.now() };
+    let sent = 0;
+    for (let i = 0; i < ids.length; i += 20) {
+      await Promise.all(ids.slice(i, i + 20).map((u) => sendToUid(u, data, tok).then(() => { sent++; }).catch(() => {})));
+    }
+    return out(200, { ok: true, n: ids.length, sent });
+  }
+
   /* 7) O'yin taklifi */
   if (ev === 'ginv') {
     const { to, rid } = b;
