@@ -310,6 +310,21 @@ async function sendPush(b) {
     return out(200, { ok: true, n: ids.length, sent });
   }
 
+  /* 9) Guruhga qo'shildi: qo'shilgan odamlarga push */
+  if (ev === 'gadd') {
+    const { gid } = b;
+    const to = Array.isArray(b.to) ? b.to.slice(0, 10) : [];
+    if (!gid || !to.length) return out(400, { ok: false, error: 'bad' });
+    const g = await dbGet('tx_groups/' + encodeURIComponent(gid), tok);
+    if (!g || !Array.isArray(g.members) || !g.members.includes(uid)) return out(403, { ok: false });
+    const gname = String(g.name || 'Guruh').slice(0, 40);
+    const ab = g.addBy || {};
+    const ids = to.filter((u) => u && u !== uid && g.members.includes(u) && ab[u] && ab[u].u === uid && Date.now() - (ab[u].t || 0) < 3 * 60 * 1000);
+    await Promise.all(ids.map((u) => sendToUid(u, { type: 'notif', chatKey: 'ga_' + gid, frm: '', name: gname,
+      body: name + ' sizni \u00AB' + gname + '\u00BB guruhiga qo\u2018shdi', photo: cleanPhoto(b.photo), gid, ts: Date.now() }, tok)));
+    return out(200, { ok: true, n: ids.length });
+  }
+
   /* 7) O'yin taklifi */
   if (ev === 'ginv') {
     const { to, rid } = b;
